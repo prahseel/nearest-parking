@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nearest Parking</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, useful, road-side clear.
+   IDEA: a UK parking sign: white P on deep blue, read at a glance.
+   PICTURE: a radar of the destination with numbered P markers, linked to the list.
+   COLOUR and TYPE: sign blue, white, road-marking yellow accent; Overpass (highway lettering).
+   LAYOUT: blue search band, then radar beside list (stacked on phones). */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f9,#0c1626);--card:light-dark(#fff,#13223a);--ink:light-dark(#0e1a2b,#eef3fb);--mut:light-dark(#566275,#9fb0c8);--line:light-dark(#dde3ec,#24375a);--blue:#1d4f91;--blue2:light-dark(#163f75,#2a63b3);--yel:#ffcc00;--ok:light-dark(#1f7a3d,#5fd18a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(5vw,16px)}
+header{background:var(--blue);color:#fff}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+.p{flex:none;width:52px;height:52px;border:3px solid #fff;border-radius:8px;display:grid;place-items:center;font-weight:800;font-size:34px;line-height:1}
+h1{margin:0;font-size:clamp(28px,4vw,40px);line-height:1.05;font-weight:800}
+.sub{margin:2px 0 0;color:#cfe0f7;font-size:15px}
+form{display:flex;flex-wrap:wrap;gap:10px;max-width:1240px}
+input,select,button{font:inherit;font-size:16px;min-height:44px;border-radius:8px}
+#q{flex:1 1 260px;padding:0 14px;border:0;color:#0e1a2b;background:#fff}
+button{cursor:pointer;border:0;padding:0 18px;font-weight:600}
+.go{background:var(--yel);color:#0e1a2b}
+.ghost{background:transparent;color:#fff;border:2px solid #fff}
+:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+.opts{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:12px;font-size:15px}
+.opts select{padding:0 8px;border:0;background:#fff;color:#0e1a2b}
+.opts label{display:flex;align-items:center;gap:6px}
+.opts input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--yel)}
+details.key{margin-top:12px;font-size:15px;color:#cfe0f7}
+details.key summary{cursor:pointer;min-height:32px}
+details.key div{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+details.key input{flex:1 1 240px;padding:0 10px;border:0}
+#sugg{max-width:1240px;margin-top:8px;display:grid;gap:4px}
+#sugg button{background:#fff;color:#0e1a2b;text-align:left;font-weight:400;padding:8px 12px}
+main{max-width:1240px;margin:0 auto;display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}.side{position:sticky;top:16px;align-self:start}}
+.status{padding:12px 14px;border-radius:8px;background:var(--card);border:1px solid var(--line);font-size:15px}
+.status.warn{border-color:var(--yel);background:light-dark(#fff8d6,#2b2508)}
+.fig{position:relative;height:clamp(260px,40vw,420px);background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:12px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{font-size:13px;color:var(--mut);margin-top:6px}
+.list{display:grid;gap:12px;align-content:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:10px;scroll-margin-top:16px}
+.card.on{border-color:var(--blue2);box-shadow:0 0 0 2px var(--blue2)}
+.top{display:flex;gap:12px;align-items:flex-start}
+.num{flex:none;width:36px;height:36px;border-radius:6px;background:var(--blue);color:#fff;display:grid;place-items:center;font-weight:800}
+.card h2{margin:0;font-size:18px;line-height:1.25}
+.meta{color:var(--mut);font-size:14px}
+.dist{margin-left:auto;text-align:right;white-space:nowrap;font-weight:700}
+.dist small{display:block;color:var(--mut);font-weight:400;font-size:13px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.f{background:light-dark(#f1f4f8,#0f1c31);border-radius:8px;padding:8px 10px}
+.f b{display:block;font-size:13px;color:var(--mut);font-weight:600}
+.f span{font-weight:700;white-space:nowrap}
+.free{color:var(--ok)}
+@media(max-width:520px){.facts{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.facts .f:last-child{grid-column:1/-1}}
+.stars{color:#d99a00;letter-spacing:1px}
+.revs summary{cursor:pointer;font-size:14px;color:var(--blue2);font-weight:600;min-height:28px}
+.rev{border-left:3px solid var(--line);padding:4px 10px;margin-top:8px;font-size:14px}
+.nav{display:flex;flex-wrap:wrap;gap:8px}
+.nav a{flex:1 1 150px;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:8px;text-decoration:none;font-weight:600;background:var(--blue);color:#fff}
+.nav a.g{background:transparent;color:var(--ink);border:2px solid var(--line)}
+.empty{text-align:center;color:var(--mut);padding:32px 12px}
+footer{max-width:1240px;margin:0 auto;font-size:13px;color:var(--mut)}
+@media(prefers-reduced-motion:no-preference){.card{animation:in .25s ease both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="brand"><div class="p" aria-hidden="true">P</div><div><h1>Nearest parking</h1><p class="sub">Type where you are going. See car parks, costs, spaces and reviews.</p></div></div>
+  <form id="f" autocomplete="off">
+    <input id="q" type="search" placeholder="Destination, e.g. British Museum, London" aria-label="Destination">
+    <button class="go" type="submit">Find parking</button>
+    <button class="ghost" type="button" id="here">Near me</button>
+  </form>
+  <div id="sugg"></div>
+  <div class="opts">
+    <label>Within <select id="rad"><option value="300">300 m</option><option value="600" selected>600 m</option><option value="1000">1 km</option><option value="2000">2 km</option></select></label>
+    <label>Sort by <select id="sort"><option value="dist">Distance</option><option value="cost">Cost</option><option value="spaces">Most spaces</option><option value="rating">Rating</option></select></label>
+    <label><input type="checkbox" id="pub" checked> Public only</label>
+    <label><input type="checkbox" id="freeOnly"> Free only</label>
+  </div>
+  <details class="key"><summary>Add Google reviews (optional API key)</summary>
+    <div><input id="gkey" type="password" placeholder="Google Maps JavaScript API key" aria-label="Google API key"><button class="ghost" type="button" id="savekey">Save key</button></div>
+    <p>The key stays in this browser only. It needs the Maps JavaScript API and Places API (New).</p>
+  </details>
+</header>
+
+<main class="band">
+  <section class="side">
+    <div id="status" class="status">Search for a destination to start.</div>
+    <div class="fig"><svg id="radar" role="img" aria-label="Map of car parks around the destination"></svg></div>
+    <p class="legend">Centre = your destination. Rings show walking distance. Tap a P to see it in the list.</p>
+  </section>
+  <section id="list" class="list" aria-live="polite"><div class="empty">No results yet.</div></section>
+</main>
+<footer class="band">Car park data © OpenStreetMap contributors (Overpass API). Place search by Nominatim. Reviews from Google when a key is added. Prices and spaces come from public map data — check signs on arrival.</footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k){try{return localStorage.getItem(k)||''}catch(e){return''}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let dest=null,items=[],sel=-1,sample=false;
+
+const SAMPLE={name:'Sample destination, central London',lat:51.5194,lng:-0.1270,items:[
+ {name:'Multi-storey car park (sample)',type:'Multi-storey',operator:'Sample operator',lat:51.5203,lng:-0.1248,cost:'£4.20/hour',fee:'yes',cap:420,dis:12,ev:8,hours:'24/7',rating:4.1,count:312,reviews:[{a:'Sample reviewer',r:4,t:'Sample text: easy entry, tight bays on level 3.',w:'sample'}]},
+ {name:'Underground car park (sample)',type:'Underground',operator:'Sample operator',lat:51.5181,lng:-0.1302,cost:'£5.00/hour',fee:'yes',cap:250,dis:8,ev:4,hours:'Mo-Su 06:00-24:00',rating:3.7,count:145,reviews:[]},
+ {name:'Street parking bays (sample)',type:'Street side',operator:'',lat:51.5199,lng:-0.1281,cost:'£2.80/hour, max 4 h',fee:'yes',cap:18,dis:2,ev:0,hours:'Pay Mo-Sa 08:30-18:30',rating:null,count:0,reviews:[]},
+ {name:'Surface car park (sample)',type:'Surface',operator:'',lat:51.5222,lng:-0.1230,cost:'',fee:'no',cap:40,dis:3,ev:2,hours:'',rating:3.9,count:58,reviews:[]},
+ {name:'Hotel car park (sample)',type:'Multi-storey',operator:'',lat:51.5170,lng:-0.1251,cost:'',fee:'yes',cap:null,dis:null,ev:null,hours:'',rating:3.2,count:21,reviews:[]}]};
+
+const R=6371000,toR=d=>d*Math.PI/180;
+const dist=(a,b)=>{const dLa=toR(b.lat-a.lat),dLo=toR(b.lng-a.lng);const h=Math.sin(dLa/2)**2+Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+const fmtD=m=>m<1000?Math.round(m/10)*10+' m':(m/1000).toFixed(1)+' km';
+const walk=m=>Math.max(1,Math.round(m/80))+' min walk';
+const num=v=>{const n=parseInt(v,10);return isNaN(n)?null:n};
+const TYPES={'multi-storey':'Multi-storey',underground:'Underground',surface:'Surface',street_side:'Street side',lane:'On street',rooftop:'Rooftop',carports:'Carports',garage_boxes:'Garages'};
+
+function setStatus(t,warn){const s=$('status');s.textContent=t;s.className='status'+(warn?' warn':'')}
+
+async function geocode(q){
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q='+encodeURIComponent(q));
+  if(!r.ok)throw new Error('geocode');return (await r.json()).map(x=>({name:x.display_name,lat:+x.lat,lng:+x.lon}));
+}
+async function overpass(c,rad){
+  const q=`[out:json][timeout:25];nwr["amenity"="parking"](around:${rad},${c.lat},${c.lng});out center tags;`;
+  const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+  if(!r.ok)throw new Error('overpass');
+  return (await r.json()).elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lng=e.lon??e.center?.lon;
+    return{name:t.name||(TYPES[t.parking]||'Car')+' park',type:TYPES[t.parking]||'Car park',operator:t.operator||'',lat,lng,
+      cost:t.charge||t['parking:charge']||'',fee:t.fee||'',cap:num(t.capacity),dis:num(t['capacity:disabled']),ev:num(t['capacity:charging']),
+      hours:t.opening_hours||'',access:t.access||'',rating:null,count:0,reviews:[],gurl:''}}).filter(x=>x.lat!=null);
+}
+
+let gReady=null;
+function loadGoogle(key){
+  if(gReady)return gReady;
+  gReady=new Promise((ok,no)=>{window.__gm=()=>ok();const s=document.createElement('script');
+    s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&v=weekly&loading=async&callback=__gm';
+    s.onerror=()=>{gReady=null;no(new Error('google'))};document.head.appendChild(s)});
+  return gReady;
+}
+async function googleReviews(c,rad){
+  const key=store.get('gkey');if(!key)return[];
+  await loadGoogle(key);
+  const {Place,SearchNearbyRankPreference}=await google.maps.importLibrary('places');
+  const {places}=await Place.searchNearby({fields:['displayName','location','rating','userRatingCount','reviews','googleMapsURI'],
+    locationRestriction:{center:{lat:c.lat,lng:c.lng},radius:Math.min(rad,50000)},includedPrimaryTypes:['parking'],maxResultCount:20,rankPreference:SearchNearbyRankPreference.DISTANCE});
+  return places.map(p=>({name:p.displayName||'Car park',lat:p.location.lat(),lng:p.location.lng(),rating:p.rating??null,count:p.userRatingCount||0,gurl:p.googleMapsURI||'',
+    reviews:(p.reviews||[]).slice(0,3).map(v=>({a:v.authorAttribution?.displayName||'Google user',r:v.rating,t:v.text||'',w:v.relativePublishTimeDescription||''}))}));
+}
+function merge(osm,g){
+  const used=new Set();
+  for(const p of g){let best=-1,bd=80;osm.forEach((o,i)=>{if(used.has(i))return;const d=dist(o,p);if(d<bd){bd=d;best=i}});
+    if(best>=0){used.add(best);Object.assign(osm[best],{rating:p.rating,count:p.count,reviews:p.reviews,gurl:p.gurl});if(/^(Car|Surface|Multi|Under|Street)/.test(osm[best].name)&&p.name)osm[best].name=p.name}
+    else osm.push({name:p.name,type:'Car park',operator:'',lat:p.lat,lng:p.lng,cost:'',fee:'',cap:null,dis:null,ev:null,hours:'',access:'',...p});}
+  return osm;
+}
+
+function costInfo(x){
+  if(x.fee==='no')return{t:'Free',v:0,free:true};
+  if(x.cost){const m=x.cost.match(/(\d+(?:[.,]\d+)?)/);return{t:x.cost,v:m?parseFloat(m[1].replace(',','.')):900}}
+  if(x.fee==='yes')return{t:'Paid (price not listed)',v:950};
+  return{t:'Not listed',v:999};
+}
+
+function view(){
+  let v=items.map((x,i)=>({...x,d:dist(dest,x),c:costInfo(x)}));
+  if($('pub').checked)v=v.filter(x=>!/^(private|no|customers|permit)$/.test(x.access||''));
+  if($('freeOnly').checked)v=v.filter(x=>x.c.free);
+  const s=$('sort').value;
+  v.sort(s==='cost'?(a,b)=>a.c.v-b.c.v||a.d-b.d:s==='spaces'?(a,b)=>(b.cap??-1)-(a.cap??-1)||a.d-b.d:s==='rating'?(a,b)=>(b.rating??-1)-(a.rating??-1)||a.d-b.d:(a,b)=>a.d-b.d);
+  return v;
+}
+const stars=r=>'★★★★★'.slice(0,Math.round(r))+'☆☆☆☆☆'.slice(0,5-Math.round(r));
+const navLinks=x=>{const ll=x.lat.toFixed(6)+','+x.lng.toFixed(6),n=encodeURIComponent(x.name);
+  return`<a href="https://maps.apple.com/?daddr=${ll}&q=${n}&dirflg=d" target="_blank" rel="noopener">Apple Maps</a><a class="g" href="https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving" target="_blank" rel="noopener">Google Maps</a>`};
+
+function render(){
+  const v=view();
+  if(!dest){return}
+  if(!v.length){$('list').innerHTML='<div class="empty">No car parks match. Try a bigger distance or clear the filters.</div>';drawRadar(v);return}
+  $('list').innerHTML=v.map((x,i)=>{
+    const sp=x.cap!=null?x.cap.toLocaleString():'Not listed';
+    const extra=[x.dis!=null?x.dis+' disabled':'',x.ev!=null&&x.ev>0?x.ev+' EV':''].filter(Boolean).join(' · ');
+    const rate=x.rating!=null?`<span class="stars" aria-hidden="true">${stars(x.rating)}</span> ${x.rating.toFixed(1)} <span class="meta">(${x.count.toLocaleString()})</span>`:'<span class="meta">No reviews</span>';
+    const revs=x.reviews&&x.reviews.length?`<details class="revs"><summary>Read ${x.reviews.length} review${x.reviews.length>1?'s':''}</summary>${x.reviews.map(r=>`<div class="rev"><b>${esc(r.a)}</b> · ${esc(r.r)}★ <span class="meta">${esc(r.w)}</span><br>${esc(String(r.t).slice(0,320))}</div>`).join('')}</details>`:'';
+    return`<article class="card${i===sel?' on':''}" id="c${i}">
+      <div class="top"><div class="num">${i+1}</div><div><h2>${esc(x.name)}</h2><div class="meta">${esc([x.type,x.operator].filter(Boolean).join(' · '))}</div></div>
+      <div class="dist">${fmtD(x.d)}<small>${walk(x.d)}</small></div></div>
+      <div class="facts"><div class="f"><b>Cost</b><span class="${x.c.free?'free':''}" style="white-space:normal">${esc(x.c.t)}</span></div>
+      <div class="f"><b>Spaces</b><span>${esc(sp)}</span>${extra?`<div class="meta">${esc(extra)}</div>`:''}</div>
+      <div class="f"><b>Rating</b><span>${rate}</span></div></div>
+      ${x.hours?`<div class="meta">Hours: ${esc(x.hours)}</div>`:''}${revs}
+      <div class="nav">${navLinks(x)}</div></article>`}).join('');
+  drawRadar(v);
+}
+
+const svg=$('radar');
+function drawRadar(v){
+  if(!dest){svg.innerHTML='';return}
+  const W=svg.clientWidth,H=svg.clientHeight,cx=W/2,cy=H/2,rp=Math.min(W,H)/2-22;
+  const maxD=Math.max(+$('rad').value,...v.map(x=>x.d));
+  const k=rp/maxD,cos=Math.cos(toR(dest.lat));
+  let s='';
+  [.25,.5,.75,1].forEach(f=>{s+=`<circle cx="${cx}" cy="${cy}" r="${rp*f}" fill="none" stroke="var(--line)" stroke-dasharray="${f<1?'4 5':''}"/>`;
+    if(W>300&&(f===.5||f===1))s+=`<text x="${cx+4}" y="${cy-rp*f-4}" font-size="12" fill="var(--mut)">${fmtD(maxD*f)}</text>`});
+  s+=`<circle cx="${cx}" cy="${cy}" r="9" fill="var(--yel)" stroke="#0e1a2b" stroke-width="2"/>`;
+  v.forEach((x,i)=>{const dx=(x.lng-dest.lng)*cos*111320*k,dy=-(x.lat-dest.lat)*110540*k,px=cx+dx,py=cy+dy,on=i===sel;
+    s+=`<g data-i="${i}" style="cursor:pointer"><rect x="${px-13}" y="${py-13}" width="26" height="26" rx="5" fill="${on?'var(--yel)':'#1d4f91'}" stroke="#fff" stroke-width="2"/><text x="${px}" y="${py+5}" text-anchor="middle" font-size="13" font-weight="800" fill="${on?'#0e1a2b':'#fff'}">${i+1}</text></g>`});
+  svg.innerHTML=s;
+}
+svg.addEventListener('click',e=>{const g=e.target.closest('g[data-i]');if(!g)return;sel=+g.dataset.i;render();$('c'+sel)?.scrollIntoView({behavior:'smooth',block:'start'})});
+$('list').addEventListener('click',e=>{const c=e.target.closest('.card');if(!c||e.target.closest('a,summary'))return;sel=+c.id.slice(1);render()});
+const ro=new ResizeObserver(()=>drawRadar(view()));ro.observe(svg);
+
+async function search(c){
+  dest=c;sel=-1;sample=false;$('sugg').innerHTML='';
+  const rad=+$('rad').value;setStatus('Finding car parks near '+c.name.split(',').slice(0,2).join(',')+'…');
+  try{
+    const osm=await overpass(c,rad);let g=[],gerr='';
+    try{g=await googleReviews(c,rad)}catch(e){gerr=' Google reviews could not load — check the key.'}
+    items=merge(osm,g);
+    setStatus(items.length+' car parks within '+fmtD(rad)+' of '+c.name.split(',').slice(0,2).join(',')+'.'+(store.get('gkey')?gerr:' Add a Google key for reviews.'),!!gerr);
+  }catch(e){useSample()}
+  render();
+}
+function useSample(){
+  sample=true;dest={name:SAMPLE.name,lat:SAMPLE.lat,lng:SAMPLE.lng};items=SAMPLE.items.map(x=>({...x,access:''}));
+  setStatus('Live search could not connect, so this shows sample data (all names and reviews are made up). Open the app as a downloaded file in a normal browser for live results.',true);
+}
+
+$('f').addEventListener('submit',async e=>{e.preventDefault();const q=$('q').value.trim();if(!q)return;store.set('lastq',q);
+  setStatus('Looking up “'+q+'”…');
+  try{const r=await geocode(q);if(!r.length){setStatus('No place found for “'+q+'”. Try adding a town or postcode.',true);return}
+    if(r.length===1)return search(r[0]);
+    $('sugg').innerHTML='<div style="color:#cfe0f7;font-size:14px">Pick a match:</div>'+r.map((x,i)=>`<button type="button" data-i="${i}">${esc(x.name)}</button>`).join('');
+    $('sugg').onclick=ev=>{const b=ev.target.closest('button[data-i]');if(b)search(r[+b.dataset.i])};setStatus('Several places match. Pick one above.');
+  }catch(err){useSample();render()}
+});
+$('here').addEventListener('click',()=>{
+  if(!navigator.geolocation){setStatus('Location is not available here. Type a destination.',true);return}
+  setStatus('Getting your location…');
+  navigator.geolocation.getCurrentPosition(p=>search({name:'Your location',lat:p.coords.latitude,lng:p.coords.longitude}),()=>setStatus('Location was refused or blocked. Type a destination.',true),{timeout:10000});
+});
+['sort','pub','freeOnly'].forEach(id=>$(id).addEventListener('change',()=>{sel=-1;render()}));
+$('rad').addEventListener('change',()=>{if(dest&&!sample)search(dest);else render()});
+$('gkey').value=store.get('gkey');
+$('savekey').addEventListener('click',()=>{store.set('gkey',$('gkey').value.trim());gReady=null;setStatus('Key saved. Run a search to load reviews.');if(dest&&!sample)search(dest)});
+$('q').value=store.get('lastq');
+}
+</script>
+</body>
+</html>
