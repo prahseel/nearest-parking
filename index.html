@@ -32,7 +32,7 @@ button{cursor:pointer;border:0;padding:0 18px;font-weight:600}
 .opts{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:12px;font-size:15px}
 .opts select{padding:0 8px;border:0;background:#fff;color:#0e1a2b}
 .opts label{display:flex;align-items:center;gap:6px}
-.opts input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--yel)}
+.opts input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--yel);color-scheme:light}
 details.key{margin-top:12px;font-size:15px;color:#cfe0f7}
 details.key summary{cursor:pointer;min-height:32px}
 details.key div{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
@@ -126,15 +126,29 @@ const TYPES={'multi-storey':'Multi-storey',underground:'Underground',surface:'Su
 
 function setStatus(t,warn){const s=$('status');s.textContent=t;s.className='status'+(warn?' warn':'')}
 
-async function geocode(q){
-  const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q='+encodeURIComponent(q));
-  if(!r.ok)throw new Error('geocode');return (await r.json()).map(x=>({name:x.display_name,lat:+x.lat,lng:+x.lon}));
+async function getJSON(url,opt={},ms=20000){
+  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms);
+  try{const r=await fetch(url,{...opt,signal:ac.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}
+  finally{clearTimeout(t)}
 }
+async function geocode(q){
+  const errs=[];
+  try{const j=await getJSON('https://photon.komoot.io/api/?limit=5&lang=en&q='+encodeURIComponent(q),{},12000);
+    const r=j.features.map(f=>{const p=f.properties,c=f.geometry.coordinates;return{name:[p.name,p.street,p.city||p.town||p.village,p.postcode,p.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', '),lat:c[1],lng:c[0]}});
+    if(r.length)return r}catch(e){errs.push('Photon: '+e.message)}
+  try{const j=await getJSON('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q='+encodeURIComponent(q),{},12000);
+    return j.map(x=>({name:x.display_name,lat:+x.lat,lng:+x.lon}))}catch(e){errs.push('Nominatim: '+e.message)}
+  throw new Error('Place search failed ('+errs.join('; ')+')');
+}
+const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
 async function overpass(c,rad){
   const q=`[out:json][timeout:25];nwr["amenity"="parking"](around:${rad},${c.lat},${c.lng});out center tags;`;
-  const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
-  if(!r.ok)throw new Error('overpass');
-  return (await r.json()).elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lng=e.lon??e.center?.lon;
+  let j=null;const errs=[];
+  for(const u of OVERPASS){
+    try{j=await getJSON(u+'?data='+encodeURIComponent(q),{},20000);break}catch(e){errs.push(new URL(u).hostname+': '+(e.name==='AbortError'?'timed out':e.message))}
+  }
+  if(!j)throw new Error('Car park search failed ('+errs.join('; ')+')');
+  return j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lng=e.lon??e.center?.lon;
     return{name:t.name||(TYPES[t.parking]||'Car')+' park',type:TYPES[t.parking]||'Car park',operator:t.operator||'',lat,lng,
       cost:t.charge||t['parking:charge']||'',fee:t.fee||'',cap:num(t.capacity),dis:num(t['capacity:disabled']),ev:num(t['capacity:charging']),
       hours:t.opening_hours||'',access:t.access||'',rating:null,count:0,reviews:[],gurl:''}}).filter(x=>x.lat!=null);
@@ -230,12 +244,19 @@ async function search(c){
     try{g=await googleReviews(c,rad)}catch(e){gerr=' Google reviews could not load — check the key.'}
     items=merge(osm,g);
     setStatus(items.length+' car parks within '+fmtD(rad)+' of '+c.name.split(',').slice(0,2).join(',')+'.'+(store.get('gkey')?gerr:' Add a Google key for reviews.'),!!gerr);
-  }catch(e){useSample()}
+  }catch(e){showError(e,()=>search(c));return}
   render();
+}
+function showError(e,retry){
+  const s=$('status');s.className='status warn';
+  s.innerHTML='<b>Could not get live data.</b> <span id="emsg"></span><div class="nav" style="margin-top:10px"><a href="#" id="retry">Try again</a><a href="#" class="g" id="demo">Show sample data</a></div>';
+  $('emsg').textContent=(e&&e.message?e.message:String(e))+'. Check your connection, or try again in a minute — the free map servers are sometimes busy.';
+  $('retry').onclick=ev=>{ev.preventDefault();retry()};
+  $('demo').onclick=ev=>{ev.preventDefault();useSample();render()};
 }
 function useSample(){
   sample=true;dest={name:SAMPLE.name,lat:SAMPLE.lat,lng:SAMPLE.lng};items=SAMPLE.items.map(x=>({...x,access:''}));
-  setStatus('Live search could not connect, so this shows sample data (all names and reviews are made up). Open the app as a downloaded file in a normal browser for live results.',true);
+  setStatus('Sample data: all names, prices and reviews here are made up. Search again for live results.',true);
 }
 
 $('f').addEventListener('submit',async e=>{e.preventDefault();const q=$('q').value.trim();if(!q)return;store.set('lastq',q);
@@ -244,7 +265,7 @@ $('f').addEventListener('submit',async e=>{e.preventDefault();const q=$('q').val
     if(r.length===1)return search(r[0]);
     $('sugg').innerHTML='<div style="color:#cfe0f7;font-size:14px">Pick a match:</div>'+r.map((x,i)=>`<button type="button" data-i="${i}">${esc(x.name)}</button>`).join('');
     $('sugg').onclick=ev=>{const b=ev.target.closest('button[data-i]');if(b)search(r[+b.dataset.i])};setStatus('Several places match. Pick one above.');
-  }catch(err){useSample();render()}
+  }catch(err){showError(err,()=>$('f').requestSubmit())}
 });
 $('here').addEventListener('click',()=>{
   if(!navigator.geolocation){setStatus('Location is not available here. Type a destination.',true);return}
