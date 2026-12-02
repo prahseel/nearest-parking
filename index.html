@@ -85,6 +85,7 @@ footer{max-width:1240px;margin:0 auto;font-size:13px;color:var(--mut)}
     <label>Within <select id="rad"><option value="300">300 m</option><option value="600" selected>600 m</option><option value="1000">1 km</option><option value="2000">2 km</option></select></label>
     <label>Sort by <select id="sort"><option value="dist">Distance</option><option value="cost">Cost</option><option value="spaces">Most spaces</option><option value="rating">Rating</option></select></label>
     <label><input type="checkbox" id="pub" checked> Public only</label>
+    <label><input type="checkbox" id="tidy" checked> Hide small unlisted spots</label>
     <label><input type="checkbox" id="freeOnly"> Free only</label>
   </div>
   <details class="key"><summary>Add Google reviews (optional API key)</summary>
@@ -141,17 +142,21 @@ async function geocode(q){
   throw new Error('Place search failed ('+errs.join('; ')+')');
 }
 const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+const yes=v=>v==='yes';
 async function overpass(c,rad){
-  const q=`[out:json][timeout:25];nwr["amenity"="parking"](around:${rad},${c.lat},${c.lng});out center tags;`;
-  let j=null;const errs=[];
-  for(const u of OVERPASS){
-    try{j=await getJSON(u+'?data='+encodeURIComponent(q),{},20000);break}catch(e){errs.push(new URL(u).hostname+': '+(e.name==='AbortError'?'timed out':e.message))}
-  }
-  if(!j)throw new Error('Car park search failed ('+errs.join('; ')+')');
-  return j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lng=e.lon??e.center?.lon;
-    return{name:t.name||(TYPES[t.parking]||'Car')+' park',type:TYPES[t.parking]||'Car park',operator:t.operator||'',lat,lng,
+  const q=`[out:json][timeout:20];nwr["amenity"="parking"](around:${rad},${c.lat},${c.lng});out center tags qt;`;
+  const acs=OVERPASS.map(()=>new AbortController()),t=setTimeout(()=>acs.forEach(a=>a.abort()),18000);
+  let j;
+  try{j=await Promise.any(OVERPASS.map((u,i)=>fetch(u+'?data='+encodeURIComponent(q),{signal:acs[i].signal}).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(x=>{acs.forEach((a,k)=>k!==i&&a.abort());return x})))}
+  catch(e){throw new Error('Car park search failed: all map servers are busy or timed out')}
+  finally{clearTimeout(t)}
+  return j.elements.map(e=>{const t=e.tags||{},lat=e.lat??e.center?.lat,lng=e.lon??e.center?.lon,type=TYPES[t.parking]||'Car park';
+    const pay=[yes(t['payment:cards'])||yes(t['payment:credit_cards'])||yes(t['payment:contactless'])?'card':'',yes(t['payment:cash'])||yes(t['payment:coins'])?'cash':'',Object.keys(t).some(k=>/^payment:.*(app|phone|ringgo|paybyphone|justpark)/i.test(k)&&yes(t[k]))?'app':''].filter(Boolean);
+    const extra=[t.maxstay?'Max stay '+t.maxstay:'',t.maxheight?'Height limit '+t.maxheight+(/^\d+(\.\d+)?$/.test(t.maxheight)?' m':''):'',pay.length?'Pay by '+pay.join(', '):'',t.supervised==='yes'?'Supervised':'',t.covered==='yes'?'Covered':''].filter(Boolean);
+    const nm=t.name||t.brand||(t.operator?t.operator+' '+type.toLowerCase():'');
+    return{name:nm||type,named:!!nm,type,operator:t.name&&t.operator?t.operator:'',lat,lng,addr:[t['addr:housenumber'],t['addr:street']].filter(Boolean).join(' '),
       cost:t.charge||t['parking:charge']||'',fee:t.fee||'',cap:num(t.capacity),dis:num(t['capacity:disabled']),ev:num(t['capacity:charging']),
-      hours:t.opening_hours||'',access:t.access||'',rating:null,count:0,reviews:[],gurl:''}}).filter(x=>x.lat!=null);
+      hours:t.opening_hours||'',access:t.access||'',extra,web:/^https:\/\//.test(t.website||'')?t.website:'',rating:null,count:0,reviews:[],gurl:''}}).filter(x=>x.lat!=null);
 }
 
 let gReady=null;
@@ -166,17 +171,32 @@ async function googleReviews(c,rad){
   const key=store.get('gkey');if(!key)return[];
   await loadGoogle(key);
   const {Place,SearchNearbyRankPreference}=await google.maps.importLibrary('places');
-  const {places}=await Place.searchNearby({fields:['displayName','location','rating','userRatingCount','reviews','googleMapsURI'],
+  const {places}=await Place.searchNearby({fields:['displayName','location','rating','userRatingCount','reviews','googleMapsURI','formattedAddress','regularOpeningHours'],
     locationRestriction:{center:{lat:c.lat,lng:c.lng},radius:Math.min(rad,50000)},includedPrimaryTypes:['parking'],maxResultCount:20,rankPreference:SearchNearbyRankPreference.DISTANCE});
+  const today=(new Date().getDay()+6)%7;
   return places.map(p=>({name:p.displayName||'Car park',lat:p.location.lat(),lng:p.location.lng(),rating:p.rating??null,count:p.userRatingCount||0,gurl:p.googleMapsURI||'',
+    gaddr:(p.formattedAddress||'').split(',').slice(0,2).join(','),ghours:p.regularOpeningHours?.weekdayDescriptions?.[today]||'',
     reviews:(p.reviews||[]).slice(0,3).map(v=>({a:v.authorAttribution?.displayName||'Google user',r:v.rating,t:v.text||'',w:v.relativePublishTimeDescription||''}))}));
 }
 function merge(osm,g){
   const used=new Set();
-  for(const p of g){let best=-1,bd=80;osm.forEach((o,i)=>{if(used.has(i))return;const d=dist(o,p);if(d<bd){bd=d;best=i}});
-    if(best>=0){used.add(best);Object.assign(osm[best],{rating:p.rating,count:p.count,reviews:p.reviews,gurl:p.gurl});if(/^(Car|Surface|Multi|Under|Street)/.test(osm[best].name)&&p.name)osm[best].name=p.name}
-    else osm.push({name:p.name,type:'Car park',operator:'',lat:p.lat,lng:p.lng,cost:'',fee:'',cap:null,dis:null,ev:null,hours:'',access:'',...p});}
+  for(const p of g){let best=-1,bd=90;osm.forEach((o,i)=>{if(used.has(i))return;const d=dist(o,p);if(d<bd){bd=d;best=i}});
+    if(best>=0){const o=osm[best];used.add(best);Object.assign(o,{rating:p.rating,count:p.count,reviews:p.reviews,gurl:p.gurl});
+      if(!o.named&&p.name){o.name=p.name;o.named=true}if(!o.addr)o.addr=p.gaddr;if(!o.hours&&p.ghours)o.hours=p.ghours}
+    else osm.push({type:'Car park',operator:'',cost:'',fee:'',cap:null,dis:null,ev:null,access:'',extra:[],web:'',...p,named:true,addr:p.gaddr,hours:p.ghours});}
   return osm;
+}
+// Give unnamed car parks a street name, a few at a time, after the list shows.
+let runId=0;
+async function nameStreets(id){
+  const todo=view().filter(x=>!x.named&&!x.addr).slice(0,15);
+  for(let i=0;i<todo.length;i+=4){
+    await Promise.all(todo.slice(i,i+4).map(async v=>{
+      try{const j=await getJSON(`https://photon.komoot.io/reverse?lat=${v.lat}&lon=${v.lng}&limit=1`,{},8000);const p=j.features?.[0]?.properties||{};
+        const st=p.street||p.name;const it=items.find(x=>x.lat===v.lat&&x.lng===v.lng);if(it&&st){it.addr=st;it.name=it.type+' · '+st}}catch(e){}
+    }));
+    if(id!==runId)return;render();
+  }
 }
 
 function costInfo(x){
@@ -190,6 +210,7 @@ function view(){
   let v=items.map((x,i)=>({...x,d:dist(dest,x),c:costInfo(x)}));
   if($('pub').checked)v=v.filter(x=>!/^(private|no|customers|permit)$/.test(x.access||''));
   if($('freeOnly').checked)v=v.filter(x=>x.c.free);
+  if($('tidy').checked)v=v.filter(x=>x.named||x.cap>=10||x.fee||x.cost||x.rating!=null||/Multi|Under/.test(x.type));
   const s=$('sort').value;
   v.sort(s==='cost'?(a,b)=>a.c.v-b.c.v||a.d-b.d:s==='spaces'?(a,b)=>(b.cap??-1)-(a.cap??-1)||a.d-b.d:s==='rating'?(a,b)=>(b.rating??-1)-(a.rating??-1)||a.d-b.d:(a,b)=>a.d-b.d);
   return v;
@@ -201,19 +222,20 @@ const navLinks=x=>{const ll=x.lat.toFixed(6)+','+x.lng.toFixed(6),n=encodeURICom
 function render(){
   const v=view();
   if(!dest){return}
-  if(!v.length){$('list').innerHTML='<div class="empty">No car parks match. Try a bigger distance or clear the filters.</div>';drawRadar(v);return}
+  if(!v.length){$('list').innerHTML='<div class="empty">No car parks match. Try a bigger distance, or untick “Hide small unlisted spots”.</div>';drawRadar(v);return}
   $('list').innerHTML=v.map((x,i)=>{
     const sp=x.cap!=null?x.cap.toLocaleString():'Not listed';
     const extra=[x.dis!=null?x.dis+' disabled':'',x.ev!=null&&x.ev>0?x.ev+' EV':''].filter(Boolean).join(' · ');
     const rate=x.rating!=null?`<span class="stars" aria-hidden="true">${stars(x.rating)}</span> ${x.rating.toFixed(1)} <span class="meta">(${x.count.toLocaleString()})</span>`:'<span class="meta">No reviews</span>';
     const revs=x.reviews&&x.reviews.length?`<details class="revs"><summary>Read ${x.reviews.length} review${x.reviews.length>1?'s':''}</summary>${x.reviews.map(r=>`<div class="rev"><b>${esc(r.a)}</b> · ${esc(r.r)}★ <span class="meta">${esc(r.w)}</span><br>${esc(String(r.t).slice(0,320))}</div>`).join('')}</details>`:'';
     return`<article class="card${i===sel?' on':''}" id="c${i}">
-      <div class="top"><div class="num">${i+1}</div><div><h2>${esc(x.name)}</h2><div class="meta">${esc([x.type,x.operator].filter(Boolean).join(' · '))}</div></div>
+      <div class="top"><div class="num">${i+1}</div><div><h2>${esc(x.name)}</h2><div class="meta">${esc([x.name.startsWith(x.type)?'':x.type,x.operator,x.addr&&!x.name.includes(x.addr)?x.addr:''].filter(Boolean).join(' · '))}</div></div>
       <div class="dist">${fmtD(x.d)}<small>${walk(x.d)}</small></div></div>
       <div class="facts"><div class="f"><b>Cost</b><span class="${x.c.free?'free':''}" style="white-space:normal">${esc(x.c.t)}</span></div>
       <div class="f"><b>Spaces</b><span>${esc(sp)}</span>${extra?`<div class="meta">${esc(extra)}</div>`:''}</div>
       <div class="f"><b>Rating</b><span>${rate}</span></div></div>
-      ${x.hours?`<div class="meta">Hours: ${esc(x.hours)}</div>`:''}${revs}
+      ${x.hours?`<div class="meta">Hours: ${esc(x.hours)}</div>`:''}${(x.extra||[]).length?`<div class="meta">${esc(x.extra.join(' · '))}</div>`:''}
+      ${x.web||x.gurl?`<div class="meta">${x.web?`<a href="${esc(x.web)}" target="_blank" rel="noopener">Website</a>`:''}${x.web&&x.gurl?' · ':''}${x.gurl?`<a href="${esc(x.gurl)}" target="_blank" rel="noopener">Google listing</a>`:''}</div>`:''}${revs}
       <div class="nav">${navLinks(x)}</div></article>`}).join('');
   drawRadar(v);
 }
@@ -240,9 +262,11 @@ async function search(c){
   dest=c;sel=-1;sample=false;$('sugg').innerHTML='';
   const rad=+$('rad').value;setStatus('Finding car parks near '+c.name.split(',').slice(0,2).join(',')+'…');
   try{
-    const osm=await overpass(c,rad);let g=[],gerr='';
-    try{g=await googleReviews(c,rad)}catch(e){gerr=' Google reviews could not load — check the key.'}
-    items=merge(osm,g);
+    const id=++runId;let gerr='';
+    const gp=googleReviews(c,rad).catch(e=>{gerr=' Google reviews could not load — check the key.';return[]});
+    const [osm,g]=await Promise.all([overpass(c,rad),gp]);
+    if(id!==runId)return;
+    items=merge(osm,g);setTimeout(()=>nameStreets(id),0);
     setStatus(items.length+' car parks within '+fmtD(rad)+' of '+c.name.split(',').slice(0,2).join(',')+'.'+(store.get('gkey')?gerr:' Add a Google key for reviews.'),!!gerr);
   }catch(e){showError(e,()=>search(c));return}
   render();
@@ -255,7 +279,7 @@ function showError(e,retry){
   $('demo').onclick=ev=>{ev.preventDefault();useSample();render()};
 }
 function useSample(){
-  sample=true;dest={name:SAMPLE.name,lat:SAMPLE.lat,lng:SAMPLE.lng};items=SAMPLE.items.map(x=>({...x,access:''}));
+  sample=true;dest={name:SAMPLE.name,lat:SAMPLE.lat,lng:SAMPLE.lng};items=SAMPLE.items.map(x=>({...x,access:'',named:true,extra:[]}));
   setStatus('Sample data: all names, prices and reviews here are made up. Search again for live results.',true);
 }
 
@@ -272,7 +296,8 @@ $('here').addEventListener('click',()=>{
   setStatus('Getting your location…');
   navigator.geolocation.getCurrentPosition(p=>search({name:'Your location',lat:p.coords.latitude,lng:p.coords.longitude}),()=>setStatus('Location was refused or blocked. Type a destination.',true),{timeout:10000});
 });
-['sort','pub','freeOnly'].forEach(id=>$(id).addEventListener('change',()=>{sel=-1;render()}));
+['sort','pub','freeOnly','tidy'].forEach(id=>$(id).addEventListener('change',()=>{sel=-1;render()}));
+$('tidy').addEventListener('change',()=>{if(dest&&!sample)nameStreets(runId)});
 $('rad').addEventListener('change',()=>{if(dest&&!sample)search(dest);else render()});
 $('gkey').value=store.get('gkey');
 $('savekey').addEventListener('click',()=>{store.set('gkey',$('gkey').value.trim());gReady=null;setStatus('Key saved. Run a search to load reviews.');if(dest&&!sample)search(dest)});
